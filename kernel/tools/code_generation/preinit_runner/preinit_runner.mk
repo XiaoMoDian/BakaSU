@@ -18,8 +18,24 @@ KSU_RUNNER_BIN := $(KSU_RUNNER_OBJ)/preinit/runner.elf
 KSU_RUNNER_TARGET := $(obj)/preinit/runner.elf
 KSU_RUNNER_SRC := $(KSU_SRC)/preinit/runner
 
-KSU_RUNNER_CFLAGS := $(CLANG_FLAGS) -std=gnu11 -Os -Wall \
-	-nostdinc -isystem $(shell $(CC) -print-file-name=include) \
+# >>> Map Kbuild ARCH onto a clang target triple.
+# >>> Without this, $(CC) falls back to the build host, emits an x86-64
+# >>> runner.elf.o (ELF machine EM: 62), and the aarch64 linker rejects it
+# >>> with "Relocations in generic ELF (EM: 62) / File in wrong format".
+ifeq ($(ARCH),arm64)
+KSU_RUNNER_TRIPLE := aarch64-linux-gnu
+else ifeq ($(ARCH),arm)
+KSU_RUNNER_TRIPLE := arm-linux-gnueabi
+else ifeq ($(ARCH),x86_64)
+KSU_RUNNER_TRIPLE := x86_64-linux-gnu
+else ifeq ($(ARCH),riscv)
+KSU_RUNNER_TRIPLE := riscv64-linux-gnu
+endif
+KSU_RUNNER_TARGET_FLAG := $(if $(KSU_RUNNER_TRIPLE),--target=$(KSU_RUNNER_TRIPLE))
+
+KSU_RUNNER_CFLAGS := $(CLANG_FLAGS) $(KSU_RUNNER_TARGET_FLAG) \
+	-std=gnu11 -Os -Wall \
+	-nostdinc -isystem $(shell $(CC) $(KSU_RUNNER_TARGET_FLAG) -print-file-name=include) \
 	-I$(KSU_RUNNER_SRC)/nolibc -I$(KSU_UAPI_INC) \
 	-I$(KSU_SRC)/include \
 	-ffreestanding -fno-stack-protector -fno-pic -fno-pie \
@@ -28,7 +44,7 @@ KSU_RUNNER_CFLAGS := $(CLANG_FLAGS) -std=gnu11 -Os -Wall \
 
 KSU_RUNNER_LIBS :=
 ifeq ($(ARCH),arm)
-KSU_RUNNER_LIBS := $(shell $(CC) $(CLANG_FLAGS) -print-libgcc-file-name)
+KSU_RUNNER_LIBS := $(shell $(CC) $(KSU_RUNNER_TARGET_FLAG) $(CLANG_FLAGS) -print-libgcc-file-name)
 endif
 
 # The runner is exec'd by PID 1, so it has to load on every page size a
@@ -37,8 +53,9 @@ endif
 # and vm_mmap() returns -EINVAL for an unaligned offset). ld.lld defaults to
 # 4K on x86_64 and 64K on arm64, so pin the maximum and lay the segments out
 # contiguously instead of relying on the emulation's default.
+# >>> Dropped "-z noseparate-code": Android binutils ld ignores it.
 KSU_RUNNER_LDFLAGS := -static -nostdlib -e _start --gc-sections -s \
-	-z max-page-size=0x10000 -z noseparate-code
+	-z max-page-size=0x10000
 
 quiet_cmd_ksu_runner = CC      $@
       cmd_ksu_runner = mkdir -p $(dir $@) && \
@@ -59,4 +76,3 @@ else
 $(warning -- $(REPO_NAME): $(KSU_UAPI_INC) not found, preinit disabled)
 ccflags-y += -DKSU_NO_PREINIT
 endif
-
