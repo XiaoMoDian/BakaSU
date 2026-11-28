@@ -18,22 +18,30 @@ KSU_RUNNER_BIN := $(KSU_RUNNER_OBJ)/preinit/runner.elf
 KSU_RUNNER_TARGET := $(obj)/preinit/runner.elf
 KSU_RUNNER_SRC := $(KSU_SRC)/preinit/runner
 
-# >>> Map Kbuild ARCH onto a clang target triple.
-# >>> Without this, $(CC) falls back to the build host, emits an x86-64
-# >>> runner.elf.o (ELF machine EM: 62), and the aarch64 linker rejects it
-# >>> with "Relocations in generic ELF (EM: 62) / File in wrong format".
+# Map Kbuild ARCH onto a clang target triple.
+# Without this, $(CC) falls back to the build host, emits an x86-64
+# runner.elf.o (ELF machine EM: 62), and the aarch64 linker rejects it
+# with "Relocations in generic ELF (EM: 62) / File in wrong format".
+# CLANG_FLAGS is defined in the top-level Makefile only and is NOT exported
+# to kbuild sub-makes on 4.9 trees, so it can never be the only source of
+# --target. CLANG_TRIPLE (passed on the make command line) is inherited, so
+# prefer it to stay identical to the triple used for the rest of the kernel,
+# then fall back to a per-ARCH triple.
+KSU_RUNNER_TRIPLE := $(patsubst %-,%,$(if $(CLANG_TRIPLE),$(CLANG_TRIPLE),$(notdir $(CROSS_COMPILE))))
+ifeq ($(strip $(KSU_RUNNER_TRIPLE)),)
 ifeq ($(ARCH),arm64)
 KSU_RUNNER_TRIPLE := aarch64-linux-gnu
 else ifeq ($(ARCH),arm)
-KSU_RUNNER_TRIPLE := arm-linux-gnueabi
+KSU_RUNNER_TRIPLE := arm-linux-androideabi
 else ifeq ($(ARCH),x86_64)
 KSU_RUNNER_TRIPLE := x86_64-linux-gnu
 else ifeq ($(ARCH),riscv)
 KSU_RUNNER_TRIPLE := riscv64-linux-gnu
 endif
+endif
 KSU_RUNNER_TARGET_FLAG := $(if $(KSU_RUNNER_TRIPLE),--target=$(KSU_RUNNER_TRIPLE))
 
-KSU_RUNNER_CFLAGS := $(CLANG_FLAGS) $(KSU_RUNNER_TARGET_FLAG) \
+KSU_RUNNER_CFLAGS := $(KSU_RUNNER_TARGET_FLAG) \
 	-std=gnu11 -Os -Wall \
 	-nostdinc -isystem $(shell $(CC) $(KSU_RUNNER_TARGET_FLAG) -print-file-name=include) \
 	-I$(KSU_RUNNER_SRC)/nolibc -I$(KSU_UAPI_INC) \
@@ -44,7 +52,7 @@ KSU_RUNNER_CFLAGS := $(CLANG_FLAGS) $(KSU_RUNNER_TARGET_FLAG) \
 
 KSU_RUNNER_LIBS :=
 ifeq ($(ARCH),arm)
-KSU_RUNNER_LIBS := $(shell $(CC) $(KSU_RUNNER_TARGET_FLAG) $(CLANG_FLAGS) -print-libgcc-file-name)
+KSU_RUNNER_LIBS := $(shell $(CC) $(KSU_RUNNER_TARGET_FLAG) -print-libgcc-file-name)
 endif
 
 # The runner is exec'd by PID 1, so it has to load on every page size a
